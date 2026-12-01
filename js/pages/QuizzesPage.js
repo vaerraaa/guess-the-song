@@ -39,7 +39,7 @@ export function mount(root) {
         <div class="empty card empty-wide">
           <div class="empty-icon" aria-hidden="true">🎼</div>
           <p><strong>No quizzes yet.</strong></p>
-          <p class="muted">Import a Deezer or Spotify playlist, paste a list of songs, or search and pick them one by one.</p>
+          <p class="muted">Import a Spotify, Apple Music or Deezer playlist, paste a list of songs, or search and pick them one by one.</p>
           <button type="button" class="btn btn-primary" data-new-empty>Make your first quiz</button>
         </div>`;
       grid.querySelector('[data-new-empty]').addEventListener('click', () => {

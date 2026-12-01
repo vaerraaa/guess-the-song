@@ -55,10 +55,10 @@ export function mount(root) {
           </div>
 
           <div class="tab-panel" role="tabpanel" id="panel-link" aria-labelledby="tab-link" hidden>
-            <p class="muted small">Paste a public <strong>Deezer</strong> or <strong>Spotify</strong> playlist link. We find each song’s preview on Apple Music.</p>
+            <p class="muted small">Paste a public <strong>Spotify</strong>, <strong>Apple Music</strong> or <strong>Deezer</strong> playlist link (Share → Copy link). We find each song’s 30-second preview.</p>
             <form class="inline-form" data-form="link">
               <label class="sr-only" for="playlist-url">Playlist link</label>
-              <input id="playlist-url" class="text-input" type="url" placeholder="https://www.deezer.com/playlist/… or https://open.spotify.com/playlist/…" required>
+              <input id="playlist-url" class="text-input" type="url" placeholder="https://open.spotify.com/playlist/… or https://music.apple.com/…/playlist/…" required>
               <button type="submit" class="btn btn-primary">Import</button>
             </form>
             <p class="muted small link-note"></p>
@@ -222,8 +222,13 @@ export function mount(root) {
     matchAbort?.abort();
     matchAbort = new AbortController();
     status.hidden = false;
+    // Songs without an Apple id are searched one by one, and Apple allows about 15 searches a minute.
+    const toSearch = items.filter((i) => !i.itunesId).length;
+    const minutes = Math.round((toSearch * 4) / 60);
+    const estimate = minutes >= 1 ? `<span class="muted small">About ${minutes} min · Apple only lets us check a few songs a minute, so keep this page open.</span>` : '';
     status.innerHTML = `
       <p class="match-line"><strong>Finding ${items.length} songs from ${esc(sourceLabel)}…</strong> <span data-progress-text></span></p>
+      ${estimate}
       <div class="progress-track"><div class="progress-fill"></div></div>
       <button type="button" class="btn btn-ghost btn-small" data-stop>Stop</button>`;
     status.querySelector('[data-stop]').addEventListener('click', () => matchAbort.abort());
@@ -295,7 +300,7 @@ export function mount(root) {
       note.textContent = 'Playlist links need the online game server. You can still paste a list or search.';
       $('[data-form="link"] button').disabled = true;
     } else if (!features.spotifyImport) {
-      note.textContent = 'Spotify links aren’t enabled on this server yet — Deezer links work, or paste the song list.';
+      note.textContent = 'Spotify playlists import their first 100 songs.';
     }
   });
 

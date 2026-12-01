@@ -45,14 +45,50 @@ export function matchScore(want, result) {
   return score;
 }
 
+// Apple allows roughly 20 requests a minute per visitor, and once it starts refusing, it keeps refusing
+// for as long as requests keep coming (in practice it trips a little below 20). So the browser paces
+// itself: a short burst, then one request every 4 seconds. (The server doesn't pace — its only iTunes
+// use is the offline resolve script.)
+const PACE = { burst: 5, gapMs: 4000 };
+let tokens = PACE.burst;
+let refilledAt = 0;
+let pacer = Promise.resolve();
+
+function paced() {
+  if (typeof window === 'undefined') return Promise.resolve();
+  const turn = pacer.then(async () => {
+    const now = Date.now();
+    tokens = Math.min(PACE.burst, tokens + (now - (refilledAt || now)) / PACE.gapMs);
+    refilledAt = now;
+    if (tokens < 1) {
+      await new Promise((r) => setTimeout(r, (1 - tokens) * PACE.gapMs));
+      tokens = 1;
+      refilledAt = Date.now();
+    }
+    tokens -= 1;
+  });
+  pacer = turn;
+  return turn;
+}
+
 async function getJson(url) {
+  await paced();
   let res;
   try {
     res = await fetch(url);
   } catch (err) {
+    // In a browser, Apple's "slow down" answer (403) has no CORS headers, so it surfaces as a failed fetch.
+    // While the device is online, that is almost always the rate limit, so callers should wait and retry.
+    if (typeof window !== 'undefined' && navigator.onLine !== false) {
+      tokens = 0;
+      throw new ItunesError('RATE_LIMITED', 'Too many requests to iTunes. Wait a moment.');
+    }
     throw new ItunesError('NETWORK', `iTunes request failed: ${err.message}`);
   }
-  if (res.status === 403 || res.status === 429) throw new ItunesError('RATE_LIMITED', 'Too many requests to iTunes. Wait a moment.');
+  if (res.status === 403 || res.status === 429) {
+    tokens = 0;
+    throw new ItunesError('RATE_LIMITED', 'Too many requests to iTunes. Wait a moment.');
+  }
   if (!res.ok) throw new ItunesError('NETWORK', `iTunes responded ${res.status}`);
   return res.json();
 }

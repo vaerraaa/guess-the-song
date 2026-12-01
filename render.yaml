@@ -10,7 +10,7 @@ services:
     envVars:
       - key: NODE_VERSION
         value: "20"
-      # Optional: enables Spotify playlist import (free app at developer.spotify.com).
+      # Optional: Spotify imports use the official API (up to 300 songs) with these; without them, the first 100.
       - key: SPOTIFY_CLIENT_ID
         sync: false
       - key: SPOTIFY_CLIENT_SECRET

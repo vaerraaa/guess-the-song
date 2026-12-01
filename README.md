@@ -17,7 +17,7 @@ Needs Node 18.17 or newer.
 |---|---|
 | **Solo** | Classic (10 songs × 10s), Speed (5s), Endless (3 lives). 310 songs in 16 categories. |
 | **Multiplayer** | Host a room, share the 4-letter code or invite link, up to 12 players. Everyone hears the same clip at the same moment, and the server does the scoring. |
-| **Custom quizzes** | Build a quiz by importing a Deezer/Spotify playlist link, pasting a song list, or searching. Play it solo or in a room, and share it with a link. |
+| **Custom quizzes** | Build a quiz by importing a Spotify, Apple Music or Deezer playlist link, pasting a song list, or searching. Play it solo or in a room, and share it with a link. |
 | **Leaderboards** | Global (on the server) plus a per-device board. |
 
 ## Deploy it online
@@ -42,7 +42,7 @@ A `Dockerfile` is included for Fly.io, Railway, Cloud Run or a VPS. Mount a volu
 |---|---|
 | `PORT` | Port to listen on (hosts usually set this). |
 | `DATA_DIR` | Where `quizzes.json` and `leaderboard.json` are stored. |
-| `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET` | Enables Spotify playlist import. Create a free app at developer.spotify.com. Without these, Deezer links and pasted lists still work. |
+| `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET` | Optional. Lets Spotify imports use the official API (up to 300 songs). Without these, Spotify links still import their first 100 songs from the public embed page. |
 
 ## Audio
 
@@ -52,7 +52,7 @@ For each song the game tries, in order:
 2. The song's **iTunes preview**: Apple's free public 30-second previews, no key needed. Built-in songs are pinned to exact tracks in `js/data/itunesIds.js`, so a whole game's previews load in one request.
 3. An offline placeholder tune (Settings → Song previews → Offline).
 
-Playlist imports read track names from Deezer/Spotify and then match each song to its iTunes preview. Apple Music and YouTube have no public playlist API, so for those, copy the song names and use **Paste a list**.
+Playlist imports read the track list from a public Spotify, Apple Music or Deezer playlist and then match each song to its iTunes preview (Apple Music songs match exactly by their Apple id). YouTube has no public playlist access, so for that, copy the song names and use **Paste a list**.
 
 ## Adding songs
 
@@ -81,7 +81,7 @@ js/
 server/
   index.mjs                      HTTP server: static files + API
   rooms.mjs                      multiplayer rooms (server-authoritative, Server-Sent Events)
-  imports.mjs                    Deezer/Spotify playlist import
+  imports.mjs                    Spotify/Apple Music/Deezer playlist import
   previews.mjs                   server-side preview cache
   store.mjs                      JSON-file storage for quizzes and the leaderboard
 scripts/resolve-songs.mjs        pins songs to iTunes tracks

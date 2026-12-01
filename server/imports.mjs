@@ -1,8 +1,10 @@
-// Playlist import: turns a playlist link into a list of { title, artist }.
+// Playlist import: turns a playlist link into a list of { title, artist, itunesId?, store? }.
 // The browser then matches each track to an iTunes preview.
-//   Deezer   public API, no key needed.
-//   Spotify  needs SPOTIFY_CLIENT_ID + SPOTIFY_CLIENT_SECRET (free developer app) on the server.
-// Other services have no public playlist API — the page offers "paste a track list" instead.
+//   Deezer       public API, no key needed.
+//   Spotify      the official API when SPOTIFY_CLIENT_ID + SPOTIFY_CLIENT_SECRET are set (up to 300 songs),
+//                otherwise the public embed player page (first 100 songs). No key needed for that.
+//   Apple Music  the public playlist page. Each song carries its Apple id, so previews match exactly.
+// YouTube has no public playlist access — the page offers "paste a track list" instead.
 
 export class ImportError extends Error {
   constructor(code, message, status = 400) {
@@ -40,6 +42,30 @@ async function fetchJson(url, options) {
   }
   if (!res.ok) throw new ImportError('upstream', `The music service answered with an error (${res.status}).`, 502);
   return res.json();
+}
+
+async function fetchPage(url, notFoundMessage) {
+  let res;
+  try {
+    res = await fetch(url, { headers: { 'Accept-Language': 'en' }, signal: AbortSignal.timeout(12000) });
+  } catch {
+    throw new ImportError('network', 'Couldn’t reach the music service. Try again in a moment.', 502);
+  }
+  if (res.status === 404) throw new ImportError('not_found', notFoundMessage, 404);
+  if (!res.ok) throw new ImportError('upstream', `The music service answered with an error (${res.status}).`, 502);
+  return res.text();
+}
+
+/** JSON inside <script id="…">…</script>, or null. */
+function scriptJson(html, id) {
+  const re = new RegExp(`<script[^>]*\\bid="?${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"?[^>]*>([\\s\\S]*?)</script>`);
+  const raw = html.match(re)?.[1];
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
 }
 
 async function importDeezer(url) {
@@ -89,7 +115,29 @@ async function spotifyAccessToken() {
 
 async function importSpotify(url) {
   const id = url.pathname.match(/\/playlist\/([A-Za-z0-9]+)/)?.[1];
-  if (!id) throw new ImportError('bad_url', 'That Spotify link isn’t a playlist.');
+  if (!id) throw new ImportError('bad_url', 'That Spotify link isn’t a playlist. Open the playlist and use Share → Copy link to playlist.');
+  if (spotifyEnabled()) {
+    try {
+      return await importSpotifyApi(id);
+    } catch {
+      // Spotify's API refuses some playlists (e.g. its own editorial ones) for new apps — the embed still works.
+    }
+  }
+  const html = await fetchPage(`https://open.spotify.com/embed/playlist/${id}`, 'Spotify couldn’t find that playlist. Make sure it’s public.');
+  return parseSpotifyEmbed(html);
+}
+
+/** Track list from Spotify's embed player page (first 100 songs). */
+export function parseSpotifyEmbed(html) {
+  const entity = scriptJson(html, '__NEXT_DATA__')?.props?.pageProps?.state?.data?.entity;
+  if (!entity) throw new ImportError('not_found', 'Spotify couldn’t find that playlist. Make sure it’s public.', 404);
+  const tracks = (entity.trackList ?? [])
+    .filter((t) => t?.title)
+    .map((t) => ({ title: t.title, artist: String(t.subtitle ?? '').split(',')[0].trim() }));
+  return { title: entity.name || entity.title || 'Spotify playlist', tracks };
+}
+
+async function importSpotifyApi(id) {
   const token = await spotifyAccessToken();
   const headers = { Authorization: `Bearer ${token}` };
   const meta = await fetchJson(`https://api.spotify.com/v1/playlists/${id}?fields=name`, { headers });
@@ -105,15 +153,57 @@ async function importSpotify(url) {
   return { title: meta.name ?? 'Spotify playlist', tracks };
 }
 
+async function importApple(url) {
+  const [storefront, kind] = url.pathname.split('/').filter(Boolean);
+  if (kind === 'library' || url.pathname.includes('/library/')) {
+    throw new ImportError('private', 'That’s a link to your own library, which only you can see. In Apple Music, open the playlist, choose Share Playlist → Copy Link (it must be public).');
+  }
+  if (!/^[a-z]{2}$/.test(storefront ?? '') || kind !== 'playlist' || !/\/pl\.[\w-]+/.test(url.pathname)) {
+    throw new ImportError('bad_url', 'That Apple Music link isn’t a playlist. Open the playlist and use Share → Copy Link.');
+  }
+  const html = await fetchPage(`https://music.apple.com${url.pathname}`, 'Apple Music couldn’t find that playlist. Make sure it’s shared publicly.');
+  return parseApplePlaylist(html, storefront.toUpperCase());
+}
+
+/** Track list from a public music.apple.com playlist page. */
+export function parseApplePlaylist(html, store = 'US') {
+  const tracks = [];
+  const seen = new Set();
+  const walk = (node) => {
+    if (!node || typeof node !== 'object' || tracks.length >= MAX_TRACKS) return;
+    const appleId = node.contentDescriptor?.identifiers?.storeAdamID;
+    if (typeof node.title === 'string' && typeof node.artistName === 'string' && node.contentDescriptor?.kind === 'song') {
+      const key = appleId ?? `${node.title}|${node.artistName}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        tracks.push({ title: node.title, artist: node.artistName, ...(/^\d+$/.test(appleId ?? '') ? { itunesId: Number(appleId), store } : {}) });
+      }
+      return;
+    }
+    for (const value of Object.values(node)) walk(value);
+  };
+  walk(scriptJson(html, 'serialized-server-data'));
+  const title = scriptJson(html, 'schema:music-playlist')?.name ?? html.match(/<meta property="og:title" content="([^"]*)"/)?.[1] ?? 'Apple Music playlist';
+  if (tracks.length === 0 && !html.includes('serialized-server-data')) {
+    throw new ImportError('not_found', 'Apple Music couldn’t find that playlist. Make sure it’s shared publicly.', 404);
+  }
+  return { title: decodeEntities(title), tracks };
+}
+
+function decodeEntities(text) {
+  return String(text).replace(/&(amp|quot|#39|apos|lt|gt);/g, (_, e) => ({ amp: '&', quot: '"', '#39': "'", apos: "'", lt: '<', gt: '>' })[e]);
+}
+
 export async function importPlaylist(link) {
   const { service, url } = detectService(String(link).trim());
   let result;
   if (service === 'deezer') result = await importDeezer(url);
   else if (service === 'spotify') result = await importSpotify(url);
-  else if (service === 'apple' || service === 'youtube') {
-    throw new ImportError('unsupported', `${service === 'apple' ? 'Apple Music' : 'YouTube'} doesn’t offer public playlist access. Copy the song names and use “Paste a list” instead.`, 422);
+  else if (service === 'apple') result = await importApple(url);
+  else if (service === 'youtube') {
+    throw new ImportError('unsupported', 'YouTube doesn’t offer public playlist access. Copy the song names and use “Paste a list” instead.', 422);
   } else {
-    throw new ImportError('unsupported', 'Only Deezer and Spotify playlist links can be imported. For anything else, use “Paste a list”.', 422);
+    throw new ImportError('unsupported', 'Paste a Spotify, Apple Music or Deezer playlist link. For anything else, use “Paste a list”.', 422);
   }
   result.tracks = result.tracks.filter((t) => t.title).slice(0, MAX_TRACKS);
   if (result.tracks.length === 0) throw new ImportError('empty', 'That playlist has no tracks we can read.', 404);
