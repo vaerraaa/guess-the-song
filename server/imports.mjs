@@ -1,10 +1,13 @@
 // Playlist import: turns a playlist link into a list of { title, artist, itunesId?, store? }.
 // The browser then matches each track to an iTunes preview.
 //   Deezer       public API, no key needed.
-//   Spotify      the official API when SPOTIFY_CLIENT_ID + SPOTIFY_CLIENT_SECRET are set (up to 300 songs),
-//                otherwise the public embed player page (first 100 songs). No key needed for that.
+//   Spotify      the public embed player page: first 100 songs, each with its own 30s preview, so no
+//                matching is needed. With SPOTIFY_CLIENT_ID + SPOTIFY_CLIENT_SECRET set, the official
+//                API adds songs past 100 (up to 300); those are matched on Apple.
 //   Apple Music  the public playlist page. Each song carries its Apple id, so previews match exactly.
 // YouTube has no public playlist access — the page offers "paste a track list" instead.
+
+import { SPOTIFY_PREVIEW_URL } from '../js/core/customQuiz.js';
 
 export class ImportError extends Error {
   constructor(code, message, status = 400) {
@@ -116,24 +119,34 @@ async function spotifyAccessToken() {
 async function importSpotify(url) {
   const id = url.pathname.match(/\/playlist\/([A-Za-z0-9]+)/)?.[1];
   if (!id) throw new ImportError('bad_url', 'That Spotify link isn’t a playlist. Open the playlist and use Share → Copy link to playlist.');
-  if (spotifyEnabled()) {
-    try {
-      return await importSpotifyApi(id);
-    } catch {
-      // Spotify's API refuses some playlists (e.g. its own editorial ones) for new apps — the embed still works.
-    }
-  }
+  // The embed page carries a 30s preview for each song, so these need no Apple matching at all.
   const html = await fetchPage(`https://open.spotify.com/embed/playlist/${id}`, 'Spotify couldn’t find that playlist. Make sure it’s public.');
-  return parseSpotifyEmbed(html);
+  const embed = parseSpotifyEmbed(html);
+  if (!spotifyEnabled() || embed.tracks.length < 100) return embed;
+  try {
+    // With developer keys, the official API lists past the embed's first 100 songs (it gives no previews,
+    // so those extra songs are matched on Apple as before).
+    const api = await importSpotifyApi(id);
+    const previews = new Map(embed.tracks.map((t) => [t.spotifyId, t.previewUrl]));
+    return { title: api.title, tracks: api.tracks.map((t) => (previews.get(t.spotifyId) ? { ...t, previewUrl: previews.get(t.spotifyId) } : t)) };
+  } catch {
+    return embed; // Spotify's API refuses some playlists (e.g. its own editorial ones) for new apps.
+  }
 }
 
-/** Track list from Spotify's embed player page (first 100 songs). */
+/** Track list from Spotify's embed player page (first 100 songs), with each song's preview. */
 export function parseSpotifyEmbed(html) {
   const entity = scriptJson(html, '__NEXT_DATA__')?.props?.pageProps?.state?.data?.entity;
   if (!entity) throw new ImportError('not_found', 'Spotify couldn’t find that playlist. Make sure it’s public.', 404);
   const tracks = (entity.trackList ?? [])
     .filter((t) => t?.title)
-    .map((t) => ({ title: t.title, artist: String(t.subtitle ?? '').split(',')[0].trim() }));
+    .map((t) => {
+      const track = { title: t.title, artist: String(t.subtitle ?? '').split(',')[0].trim() };
+      const spotifyId = String(t.uri ?? '').match(/^spotify:track:([A-Za-z0-9]{10,40})$/)?.[1];
+      const previewUrl = t.audioPreview?.url;
+      if (spotifyId && SPOTIFY_PREVIEW_URL.test(previewUrl ?? '')) Object.assign(track, { spotifyId, previewUrl });
+      return track;
+    });
   return { title: entity.name || entity.title || 'Spotify playlist', tracks };
 }
 
@@ -142,11 +155,11 @@ async function importSpotifyApi(id) {
   const headers = { Authorization: `Bearer ${token}` };
   const meta = await fetchJson(`https://api.spotify.com/v1/playlists/${id}?fields=name`, { headers });
   const tracks = [];
-  let next = `https://api.spotify.com/v1/playlists/${id}/tracks?fields=next,items(track(name,artists(name)))&limit=100`;
+  let next = `https://api.spotify.com/v1/playlists/${id}/tracks?fields=next,items(track(id,name,artists(name)))&limit=100`;
   while (next && tracks.length < MAX_TRACKS) {
     const page = await fetchJson(next, { headers });
     for (const item of page.items ?? []) {
-      if (item.track?.name) tracks.push({ title: item.track.name, artist: item.track.artists?.[0]?.name ?? '' });
+      if (item.track?.name) tracks.push({ title: item.track.name, artist: item.track.artists?.[0]?.name ?? '', spotifyId: item.track.id ?? undefined });
     }
     next = page.next;
   }

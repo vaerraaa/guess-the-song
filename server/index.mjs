@@ -43,7 +43,7 @@ const SECURITY_HEADERS = {
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' https://fonts.gstatic.com",
     "img-src 'self' data: blob: https://*.mzstatic.com",
-    "media-src 'self' https://*.apple.com https://*.itunes.apple.com",
+    "media-src 'self' https://*.apple.com https://*.itunes.apple.com https://p.scdn.co",
     "connect-src 'self' https://itunes.apple.com",
     "frame-ancestors 'none'",
   ].join('; '),

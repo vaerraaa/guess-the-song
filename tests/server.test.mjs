@@ -143,6 +143,25 @@ test('multiplayer: full game with two players', { timeout: 90000 }, async () => 
   guestStream.close();
 });
 
+test('multiplayer: a Spotify-imported quiz plays its own previews', { timeout: 30000 }, async () => {
+  const tracks = [1, 2, 3, 4, 5].map((i) => ({
+    spotifyId: `sp0000000000000000000${i}`,
+    previewUrl: `https://p.scdn.co/mp3-preview/aaaaaaaaaaaaaaaaaaaaaaaa${i}`,
+    title: `Spotify Song ${i}`,
+    artist: `Artist ${i}`,
+  }));
+  const host = (await post('rooms', { name: 'Host', settings: { modeId: 'classic', questionCount: 5, quiz: { title: 'From Spotify', tracks } } })).data;
+  assert.ok(host.code, JSON.stringify(host));
+  const s = stream(host.code, host);
+  await s.until((st) => st.phase === 'lobby' && st.players[0]?.connected);
+  assert.equal((await post(`rooms/${host.code}/start`, host)).status, 200);
+  const q = await s.until((st) => st.phase === 'question' && st.question.number === 1);
+  assert.ok(tracks.some((t) => t.previewUrl === q.question.previewUrl), `preview was ${q.question.previewUrl}`);
+  assert.ok(q.question.options.every((o) => o.title.startsWith('Spotify Song')));
+  s.close();
+  await post(`rooms/${host.code}/leave`, host);
+});
+
 test('multiplayer: bad codes and tokens are rejected', async () => {
   assert.equal((await fetch(`${BASE}/api/rooms/ZZZZ`)).status, 404);
   const host = (await post('rooms', { name: 'Host' })).data;

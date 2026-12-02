@@ -179,6 +179,18 @@ test('sanitizeQuiz drops junk and enforces limits', () => {
   assert.equal(game.totalQuestions, 4, 'short quizzes make short games');
 });
 
+test('quizzes can hold Spotify songs with their own previews, but only from Spotify', () => {
+  const sp = (i, previewUrl = `https://p.scdn.co/mp3-preview/abcdef012345${i}`) => ({ spotifyId: `abcdefghij${i}`, previewUrl, title: `S${i}`, artist: 'B' });
+  const mixed = [sp(1), sp(2), { itunesId: 7, title: 'T7', artist: 'A' }, sp(3), sp(1), sp(4, 'https://evil.example/a.mp3'), sp(5, 'javascript:alert(1)')];
+  const { quiz } = sanitizeQuiz({ title: 'mix', tracks: mixed });
+  assert.deepEqual(quiz.tracks.map((t) => t.spotifyId ?? t.itunesId), ['abcdefghij1', 'abcdefghij2', 7, 'abcdefghij3']);
+  const songs = quizToSongs(quiz);
+  assert.equal(songs[0].id, 'spabcdefghij1');
+  assert.equal(songs[0].previewUrl, mixed[0].previewUrl);
+  assert.equal(songs[2].id, 'it7');
+  assert.equal(songs[2].previewUrl, undefined);
+});
+
 test('matchScore prefers the original over remixes', () => {
   const want = { title: 'Blinding Lights', artist: 'The Weeknd' };
   const original = { kind: 'song', previewUrl: 'x', trackName: 'Blinding Lights', artistName: 'The Weeknd', collectionName: 'After Hours' };

@@ -75,6 +75,9 @@ export function animateNumber(element, to, durationMs = 600) {
 
 /** Deterministic album-art-style cover as an SVG data URI (no text, so it never reveals answers). */
 export function generatedArtwork(seed) {
+  if (typeof seed !== 'number' || !Number.isFinite(seed)) {
+    seed = [...String(seed)].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) % 1000003, 7);
+  }
   const rng = seededRandom(seed * 9973 + 17);
   const hue = Math.floor(rng() * 360);
   const hue2 = (hue + 40 + Math.floor(rng() * 80)) % 360;

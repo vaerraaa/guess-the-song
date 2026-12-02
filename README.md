@@ -42,7 +42,7 @@ A `Dockerfile` is included for Fly.io, Railway, Cloud Run or a VPS. Mount a volu
 |---|---|
 | `PORT` | Port to listen on (hosts usually set this). |
 | `DATA_DIR` | Where `quizzes.json` and `leaderboard.json` are stored. |
-| `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET` | Optional. Lets Spotify imports use the official API (up to 300 songs). Without these, Spotify links still import their first 100 songs from the public embed page. |
+| `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET` | Optional. Spotify imports read the first 100 songs (with previews) from the public embed page; with these keys, songs past 100 (up to 300) are added through the official API and matched on iTunes. |
 
 ## Audio
 
@@ -52,7 +52,7 @@ For each song the game tries, in order:
 2. The song's **iTunes preview**: Apple's free public 30-second previews, no key needed. Built-in songs are pinned to exact tracks in `js/data/itunesIds.js`, so a whole game's previews load in one request.
 3. An offline placeholder tune (Settings → Song previews → Offline).
 
-Playlist imports read the track list from a public Spotify, Apple Music or Deezer playlist and then match each song to its iTunes preview (Apple Music songs match exactly by their Apple id). YouTube has no public playlist access, so for that, copy the song names and use **Paste a list**.
+Playlist imports read the track list from a public Spotify, Apple Music or Deezer playlist. Spotify and Apple Music imports are instant: Spotify songs use the 30-second previews Spotify provides, and Apple Music songs are looked up by their Apple id in one request. Deezer songs are matched to their iTunes preview one by one, which takes a few minutes because Apple limits searches. YouTube has no public playlist access, so for that, copy the song names and use **Paste a list**.
 
 ## Adding songs
 

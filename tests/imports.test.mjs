@@ -16,8 +16,8 @@ test('reads a Spotify playlist from its embed page', () => {
     props: { pageProps: { state: { data: { entity: {
       name: 'Road Trip',
       trackList: [
-        { title: 'Blinding Lights', subtitle: 'The Weeknd' },
-        { title: 'Stay', subtitle: 'The Kid LAROI, Justin Bieber' },
+        { uri: 'spotify:track:0VjIjW4GlUZAMYd2vXMi3b', title: 'Blinding Lights', subtitle: 'The Weeknd', audioPreview: { url: 'https://p.scdn.co/mp3-preview/aaf6fc2f4516963243325a71453dd8582cb4dacf' } },
+        { uri: 'spotify:track:5PjdY0CKGZdEuoNab3yDmX', title: 'Stay', subtitle: 'The Kid LAROI, Justin Bieber', audioPreview: { url: 'https://evil.example/stay.mp3' } },
         { title: '', subtitle: 'Nobody' },
       ],
     } } } } },
@@ -26,7 +26,9 @@ test('reads a Spotify playlist from its embed page', () => {
   assert.deepEqual(parseSpotifyEmbed(html), {
     title: 'Road Trip',
     tracks: [
-      { title: 'Blinding Lights', artist: 'The Weeknd' },
+      // Comes with its own preview, so it needs no matching on Apple.
+      { title: 'Blinding Lights', artist: 'The Weeknd', spotifyId: '0VjIjW4GlUZAMYd2vXMi3b', previewUrl: 'https://p.scdn.co/mp3-preview/aaf6fc2f4516963243325a71453dd8582cb4dacf' },
+      // A preview from anywhere but Spotify's preview host is ignored; this one gets matched as before.
       { title: 'Stay', artist: 'The Kid LAROI' },
     ],
   });

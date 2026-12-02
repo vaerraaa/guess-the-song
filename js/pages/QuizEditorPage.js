@@ -1,7 +1,7 @@
 import { api, serverFeatures } from '../api.js';
 import { app } from '../app.js';
 import { resolvePreview } from '../audio/previewProvider.js';
-import { QUIZ_LIMITS, sanitizeQuiz } from '../core/customQuiz.js';
+import { QUIZ_LIMITS, sanitizeQuiz, trackKey } from '../core/customQuiz.js';
 import { searchSongs, toTrack } from '../core/itunes.js';
 import { matchTracks, parseTrackList } from '../core/trackMatching.js';
 import { confirmDialog } from '../components/Modal.js';
@@ -32,7 +32,7 @@ export function mount(root) {
   let activeTab = 'search';
   let matchAbort = null;
   const previewPlayer = new Audio();
-  let playingId = null;
+  let playingKey = null;
 
   root.append(TopBar());
   const main = html(`
@@ -105,21 +105,25 @@ export function mount(root) {
     trackList.innerHTML = draft.tracks
       .map((t) => `
         <li class="track-row">
-          <img src="${esc(t.artwork || generatedArtwork(t.itunesId % 100000))}" alt="" loading="lazy">
+          <img src="${esc(t.artwork || generatedArtwork(t.itunesId ? t.itunesId % 100000 : trackKey(t)))}" alt="" loading="lazy">
           <span class="track-text"><strong>${esc(t.title)}</strong><span>${esc(t.artist)}</span></span>
-          <button type="button" class="icon-btn icon-btn-small" data-preview="${t.itunesId}" aria-label="Preview ${esc(t.title)}">${playingId === t.itunesId ? '■' : '▶'}</button>
-          <button type="button" class="icon-btn icon-btn-small" data-remove="${t.itunesId}" aria-label="Remove ${esc(t.title)}">✕</button>
+          <button type="button" class="icon-btn icon-btn-small" data-preview="${trackKey(t)}" aria-label="Preview ${esc(t.title)}">${playingKey === trackKey(t) ? '■' : '▶'}</button>
+          <button type="button" class="icon-btn icon-btn-small" data-remove="${trackKey(t)}" aria-label="Remove ${esc(t.title)}">✕</button>
         </li>`)
       .join('');
   }
 
   function addTracks(tracks) {
-    const have = new Set(draft.tracks.map((t) => t.itunesId));
+    const have = new Set(draft.tracks.map(trackKey));
     let added = 0;
     for (const t of tracks) {
-      if (have.has(t.itunesId) || draft.tracks.length >= QUIZ_LIMITS.maxTracks) continue;
-      have.add(t.itunesId);
-      draft.tracks.push({ itunesId: t.itunesId, title: t.title, artist: t.artist, album: t.album, artwork: t.artwork, genre: t.genre, year: t.year, store: t.store ?? 'US' });
+      const key = trackKey(t);
+      if (!key || have.has(key) || draft.tracks.length >= QUIZ_LIMITS.maxTracks) continue;
+      have.add(key);
+      const common = { title: t.title, artist: t.artist, album: t.album ?? '', artwork: t.artwork ?? '', genre: t.genre ?? '', year: t.year };
+      draft.tracks.push(key.startsWith('it:')
+        ? { itunesId: t.itunesId, ...common, store: t.store ?? 'US' }
+        : { spotifyId: t.spotifyId, previewUrl: t.previewUrl, ...common });
       added++;
     }
     if (added) dirty = true;
@@ -132,20 +136,20 @@ export function mount(root) {
     const remove = e.target.closest('[data-remove]');
     const preview = e.target.closest('[data-preview]');
     if (remove) {
-      draft.tracks = draft.tracks.filter((t) => t.itunesId !== Number(remove.dataset.remove));
+      draft.tracks = draft.tracks.filter((t) => trackKey(t) !== remove.dataset.remove);
       dirty = true;
       renderTracks();
       renderResults(lastResults);
     } else if (preview) {
-      const track = draft.tracks.find((t) => t.itunesId === Number(preview.dataset.preview));
+      const track = draft.tracks.find((t) => trackKey(t) === preview.dataset.preview);
       togglePreview(track);
     }
   });
 
   async function togglePreview(track) {
-    if (playingId === track.itunesId) {
+    if (playingKey === trackKey(track)) {
       previewPlayer.pause();
-      playingId = null;
+      playingKey = null;
       renderTracks();
       renderResults(lastResults);
       return;
@@ -155,16 +159,16 @@ export function mount(root) {
       previewPlayer.src = url;
       previewPlayer.currentTime = 0;
       await previewPlayer.play();
-      playingId = track.itunesId;
+      playingKey = trackKey(track);
     } catch {
       toast('Couldn’t play that preview.');
-      playingId = null;
+      playingKey = null;
     }
     renderTracks();
     renderResults(lastResults);
   }
   previewPlayer.addEventListener('ended', () => {
-    playingId = null;
+    playingKey = null;
     renderTracks();
     renderResults(lastResults);
   });
@@ -177,14 +181,14 @@ export function mount(root) {
   function renderResults(results) {
     lastResults = results;
     if (activeTab !== 'search') return;
-    const have = new Set(draft.tracks.map((t) => t.itunesId));
+    const have = new Set(draft.tracks.map(trackKey));
     resultList.innerHTML = results
       .map((t) => `
         <li class="track-row">
           <img src="${esc(t.artwork)}" alt="" loading="lazy">
           <span class="track-text"><strong>${esc(t.title)}</strong><span>${esc(t.artist)}${t.year ? ` · ${t.year}` : ''}</span></span>
-          <button type="button" class="icon-btn icon-btn-small" data-result-preview="${t.itunesId}" aria-label="Preview ${esc(t.title)}">${playingId === t.itunesId ? '■' : '▶'}</button>
-          ${have.has(t.itunesId)
+          <button type="button" class="icon-btn icon-btn-small" data-result-preview="${t.itunesId}" aria-label="Preview ${esc(t.title)}">${playingKey === trackKey(t) ? '■' : '▶'}</button>
+          ${have.has(trackKey(t))
             ? '<span class="added-tag">✓ Added</span>'
             : `<button type="button" class="btn btn-ghost btn-small" data-add="${t.itunesId}">+ Add</button>`}
         </li>`)
@@ -284,7 +288,16 @@ export function mount(root) {
         $('#quiz-title').value = playlist.title.slice(0, QUIZ_LIMITS.titleMax);
         dirty = true;
       }
-      await runMatching(playlist.tracks.map((t) => ({ ...t, line: `${t.title} - ${t.artist}`, swappable: false })), `“${playlist.title}”`);
+      // Songs that came with their own preview (Spotify) go straight in; only the rest need matching on Apple.
+      const ready = playlist.tracks.filter((t) => trackKey(t)?.startsWith('sp:'));
+      const rest = playlist.tracks.filter((t) => !ready.includes(t));
+      const added = addTracks(ready);
+      if (rest.length) {
+        await runMatching(rest.map((t) => ({ ...t, line: `${t.title} - ${t.artist}`, swappable: false })), `“${playlist.title}”`);
+      } else {
+        status.hidden = false;
+        status.innerHTML = `<p class="match-line"><strong>Added ${added} song${added === 1 ? '' : 's'} from “${esc(playlist.title)}”.</strong>${ready.length > added ? ` <span class="muted">${ready.length - added} were already in the quiz.</span>` : ''}</p>`;
+      }
     } catch (err) {
       status.hidden = false;
       status.innerHTML = `<p class="match-line error-text">${esc(err.message)}</p>`;
@@ -299,8 +312,8 @@ export function mount(root) {
     if (!features) {
       note.textContent = 'Playlist links need the online game server. You can still paste a list or search.';
       $('[data-form="link"] button').disabled = true;
-    } else if (!features.spotifyImport) {
-      note.textContent = 'Spotify playlists import their first 100 songs.';
+    } else {
+      note.textContent = `Spotify and Apple Music playlists load instantly${features.spotifyImport ? '' : ' (Spotify: first 100 songs)'}. Deezer playlists take a few minutes.`;
     }
   });
 
